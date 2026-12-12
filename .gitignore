@@ -1,0 +1,8 @@
+# project
+.env
+mlflow.db
+mlruns/
+mlartifacts/
+models/
+data/processed/
+data/monitoring/
