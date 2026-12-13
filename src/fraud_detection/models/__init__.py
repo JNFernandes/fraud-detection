@@ -3,7 +3,6 @@
 from fraud_detection.models.common import (
     FraudClassifier,
     FraudModel,
-    best_f1_threshold,
     classification_metrics,
     load_split,
 )
@@ -15,7 +14,6 @@ __all__ = [
     "FraudModel",
     "LightGBMModel",
     "LogisticModel",
-    "best_f1_threshold",
     "classification_metrics",
     "load_split",
 ]

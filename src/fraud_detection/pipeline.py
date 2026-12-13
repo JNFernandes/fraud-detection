@@ -1,5 +1,8 @@
 """Training pipeline: the platform's standard flow with this project's dataset and models.
 
+The gate compares models on `savings`: dollars saved on the test months compared with
+having no model (stolen money stopped, minus the cost of every alert).
+
 Run:  uv run python -m fraud_detection.pipeline
 """
 
@@ -25,7 +28,7 @@ def candidates() -> list:
 
 
 @flow(name="fraud-training", log_prints=True)
-def fraud_training(metric: str = "pr_auc", min_delta: float = 0.0) -> None:
+def fraud_training(metric: str = "savings", min_delta: float = 0.0) -> None:
     result = run_training(
         SparkovDataset(),
         candidates(),

@@ -1,4 +1,4 @@
-"""Models: threshold, metrics (incl. money caught), and every candidate trains and saves."""
+"""Models: metrics (incl. money caught), and every candidate trains, calibrates and saves."""
 
 import mlflow
 import numpy as np
@@ -10,7 +10,6 @@ from fraud_detection.models import (
     FraudModel,
     LightGBMModel,
     LogisticModel,
-    best_f1_threshold,
     classification_metrics,
     load_split,
 )
@@ -29,17 +28,12 @@ def with_frauds_in_every_split(df: pd.DataFrame) -> pd.DataFrame:
     return pd.concat([df, *copies], ignore_index=True)
 
 
-def test_threshold_separates_the_classes():
-    y = pd.Series([0, 0, 1, 1])
-    assert best_f1_threshold(y, np.array([0.1, 0.2, 0.8, 0.9])) == 0.8
-    assert best_f1_threshold(pd.Series([0, 0]), np.array([0.1, 0.9])) == 0.5
-
-
 def test_metrics_count_the_money_caught():
     y = np.array([0, 1, 1, 0])
     amount = np.array([10.0, 900.0, 100.0, 50.0])
-    proba = np.array([0.1, 0.9, 0.2, 0.7])  # catches the $900 fraud, misses the $100 one
-    m = classification_metrics(y, proba, 0.5, amount)
+    proba = np.array([0.1, 0.9, 0.2, 0.7])
+    alert = proba >= 0.5  # catches the $900 fraud, misses the $100 one
+    m = classification_metrics(y, proba, alert, amount)
     assert m["recall"] == 0.5
     assert m["precision"] == 0.5  # 1 of 2 alerts is a fraud
     assert m["fraud_amount_caught"] == pytest.approx(0.9)
@@ -57,14 +51,20 @@ def test_every_candidate_trains_and_saves_a_working_model(tmp_path, model):
     splits = make_dataset(tmp_path, with_frauds_in_every_split).run()
     model.fit(splits)
     metrics = model.evaluate(splits)
-    assert {"pr_auc", "recall", "precision", "fraud_amount_caught", "val_f1"} <= metrics.keys()
-    assert metrics["recall"] == 1.0  # the copied burst is easy: 20x the usual amount
+    expected = {"pr_auc", "recall", "savings", "cost", "calibration_error", "val_savings"}
+    assert expected <= metrics.keys()
+    assert metrics["recall"] == 1.0  # the copied $900 burst: worth an alert at any risk
+    assert metrics["savings"] > 0
 
     path = tmp_path / "saved"
     mlflow.pyfunc.save_model(
-        path, python_model=FraudModel(model.estimator, model.features, model.threshold)
+        path,
+        python_model=FraudModel(
+            model.estimator, model.calibrator, model.features, model.alert_cost
+        ),
     )
-    X, _, _ = load_split(splits.test)
-    out = mlflow.pyfunc.load_model(str(path)).predict(X.head(4))
-    assert list(out.columns) == ["fraud_probability", "alert"]
+    X, y, amount = load_split(splits.test)
+    out = mlflow.pyfunc.load_model(str(path)).predict(X.assign(amt=amount))
+    assert list(out.columns) == ["fraud_probability", "expected_loss", "alert"]
     assert out.fraud_probability.between(0, 1).all()
+    assert out.alert[y.to_numpy() == 1].all()
