@@ -1,7 +1,8 @@
 """Real-time fraud scoring API: one transaction in → approve or verify, with the reasons.
 
-Run:   uv run uvicorn fraud_detection.api:app --port 8000
-Docs:  http://127.0.0.1:8000/docs
+Run:     uv run uvicorn fraud_detection.api:app --port 8000
+Docker:  docker compose up --build   (serves the model exported to models/champion)
+Docs:    http://127.0.0.1:8000/docs
 
 For every POST /transactions:
   1. the card's state gives the 29 features (online.py, same values as training)
@@ -18,8 +19,10 @@ import datetime as dt
 import logging
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Literal
 
+import mlflow
 import pandas as pd
 from fastapi import FastAPI, HTTPException
 from mlops_platform.config import settings
@@ -38,7 +41,31 @@ log = logging.getLogger("fraud_detection.api")
 
 LIVE_FROM = pd.Timestamp(os.environ.get("FRAUD_LIVE_FROM", str(FraudConfig().validation_end)))
 
-holder = ChampionHolder(MODEL_NAME)
+
+class ExportedModel(ChampionHolder):
+    """Serves a model exported to a folder (see export.py), without the registry.
+
+    Used in Docker. Same interface as ChampionHolder, so the endpoints don't change.
+    """
+
+    def __init__(self, path: Path):
+        super().__init__(MODEL_NAME)
+        self.path = path
+
+    def refresh(self, force: bool = False) -> bool:
+        if self.model is not None and not force:
+            return False  # an exported model never changes: export again to update
+        self.model = mlflow.pyfunc.load_model(str(self.path))
+        self.version = (self.path / "VERSION").read_text().strip()
+        self.uri = str(self.path)
+        self.loaded_at = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+        log.info("Serving exported %s v%s (%s)", MODEL_NAME, self.version, self.path)
+        return True
+
+
+# FRAUD_MODEL_DIR set (Docker) → the exported model; otherwise the registry's @champion
+model_dir = os.environ.get("FRAUD_MODEL_DIR")
+holder = ExportedModel(Path(model_dir)) if model_dir else ChampionHolder(MODEL_NAME)
 inference_log = InferenceLog(settings.monitoring_dir / MODEL_NAME / "inference.csv")
 state: dict[str, OnlineFeatureStore] = {}
 

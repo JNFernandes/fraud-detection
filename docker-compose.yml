@@ -1,0 +1,17 @@
+services:
+  api:
+    build:
+      context: .
+      additional_contexts:
+        platform: ../../platform/mlops-platform   # the platform repo, next to this one
+    ports:
+      - "8000:8000"
+    environment:
+      FRAUD_MODEL_DIR: /srv/models/champion
+    volumes:
+      - ./data/raw:/srv/projects/fraud-detection/data/raw:ro   # card histories
+      - ./models/champion:/srv/models/champion:ro              # exported champion
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      start_period: 60s
