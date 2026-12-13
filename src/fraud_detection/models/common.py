@@ -11,6 +11,7 @@ from sklearn import metrics as skm
 
 from fraud_detection.config import FraudConfig
 from fraud_detection.decision import Calibrator, calibration_error, cost_metrics, decide
+from fraud_detection.explain import contributions, global_importance, reasons
 from fraud_detection.features import FEATURES, LABEL
 
 AMOUNT = "amt"  # needed at prediction time too: the decision is in dollars
@@ -64,6 +65,12 @@ class FraudModel(mlflow.pyfunc.PythonModel):
             }
         )
 
+    def explain(self, model_input: pd.DataFrame, top: int = 3) -> list[list[dict]]:
+        """For each transaction: the `top` reasons pushing it towards fraud (SHAP)."""
+        X = model_input[self.features]
+        contrib = contributions(self.estimator, X)
+        return [reasons(X.iloc[i], contrib.iloc[i], top) for i in range(len(X))]
+
 
 class FraudClassifier(ModelAdapter):
     """Train on train → calibrate on validation → decide in dollars → report on test.
@@ -111,6 +118,13 @@ class FraudClassifier(ModelAdapter):
             "val_calibration_error_raw": calibration_error(yv, score_v),
         }
         self._input_example = X.head(5).assign(**{AMOUNT: amount.head(5).to_numpy()})
+        # For the explanations logged with the model: every validation fraud + 5,000 others
+        frauds, others = Xv[yv == 1], Xv[yv == 0]
+        sample = pd.concat([frauds, others.sample(min(len(others), 5000), random_state=0)])
+        self._explain_sample = sample.assign(
+            **{AMOUNT: amount_v, "is_fraud": yv},
+            fraud_probability=pd.Series(proba_v, index=Xv.index),
+        )
 
     def evaluate(self, splits: DataSplits) -> dict[str, float]:
         """Test months only: the honest estimate, in model terms AND in dollars."""
@@ -128,13 +142,29 @@ class FraudClassifier(ModelAdapter):
     def extra_artifacts(self) -> None:
         """Hook for model-specific files (e.g. feature importance)."""
 
+    def log_explanations(self, saved: FraudModel) -> None:
+        """SHAP, logged with every run: what drives the model, and example reasons."""
+        sample = self._explain_sample
+        importance = global_importance(contributions(self.estimator, sample[self.features]))
+        mlflow.log_dict(importance.round(4).to_dict(), "shap_importance.json")
+        caught = sample[sample.is_fraud == 1].nlargest(5, "fraud_probability")
+        examples = [
+            {
+                "amount": round(float(row[AMOUNT]), 2),
+                "fraud_probability": round(float(row.fraud_probability), 3),
+                "reasons": [r["reason"] for r in why],
+            }
+            for (_, row), why in zip(caught.iterrows(), saved.explain(caught), strict=True)
+        ]
+        mlflow.log_dict(examples, "example_explanations.json")
+
     def log_model(self) -> str:
         self.extra_artifacts()
+        saved = FraudModel(self.estimator, self.calibrator, self.features, self.alert_cost)
+        self.log_explanations(saved)
         info = mlflow.pyfunc.log_model(
             name="model",
-            python_model=FraudModel(
-                self.estimator, self.calibrator, self.features, self.alert_cost
-            ),
+            python_model=saved,
             input_example=self._input_example,
             pip_requirements=self.pip_requirements,
         )
