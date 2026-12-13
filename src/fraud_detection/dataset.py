@@ -100,11 +100,13 @@ class SparkovDataset(BaseDataset):
 
     # ------------------------------------------------------------------- split
     def assign_split(self, df: pd.DataFrame) -> pd.Series:
-        """train < train_end <= validation < validation_end <= test."""
+        """train < train_end <= validation < validation_end <= test < test_end."""
         c = self.config
         split = pd.Series("test", index=df.index)
         split[df.time < c.validation_end] = "validation"
         split[df.time < c.train_end] = "train"
+        if c.test_end is not None:  # a window: nothing after it
+            split[df.time >= c.test_end] = "unused"
         return split
 
     def split(self) -> DataSplits:

@@ -46,4 +46,4 @@ ignore = ["E501"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
-filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning"]
+filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning", "ignore::SyntaxWarning"]
