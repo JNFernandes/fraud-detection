@@ -3,6 +3,6 @@
 mlflow.db
 mlruns/
 mlartifacts/
-models/
+/models/
 data/processed/
 data/monitoring/

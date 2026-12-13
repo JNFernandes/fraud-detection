@@ -2,7 +2,7 @@
 
 ingest   -> load both raw CSVs as one timeline, keep only what the model may use
 validate -> check columns, values and identifiers
-split    -> time-based split into train / validation / test (Parquet)
+split    -> per-card features, then a time-based split into train / validation / test
 
 Run:  uv run python -m fraud_detection.dataset
 """
@@ -14,6 +14,7 @@ import pandas as pd
 from mlops_platform.core.interfaces import BaseDataset, DataSplits
 
 from fraud_detection.config import FraudConfig
+from fraud_detection.features import CATEGORIES, FEATURES, build_features
 
 log = logging.getLogger(__name__)
 
@@ -36,11 +37,6 @@ COLUMNS = {
     "merch_long": "float64",
     "is_fraud": "int8",
 }
-CATEGORIES = {
-    "entertainment", "food_dining", "gas_transport", "grocery_net", "grocery_pos",
-    "health_fitness", "home", "kids_pets", "misc_net", "misc_pos", "personal_care",
-    "shopping_net", "shopping_pos", "travel",
-}  # fmt: skip
 
 
 class SparkovDataset(BaseDataset):
@@ -90,7 +86,7 @@ class SparkovDataset(BaseDataset):
             problems.append(f"{(df.amt <= 0).sum()} transactions with amount <= 0")
         if not df.is_fraud.isin([0, 1]).all():
             problems.append("is_fraud must be 0 or 1")
-        unknown = set(df.category.unique()) - CATEGORIES
+        unknown = set(df.category.unique()) - set(CATEGORIES)
         if unknown:
             problems.append(f"unknown categories {sorted(unknown)}")
         coords = df[["lat", "merch_lat"]].abs().gt(90).any(axis=None) or df[
@@ -112,7 +108,10 @@ class SparkovDataset(BaseDataset):
         return split
 
     def split(self) -> DataSplits:
-        df = self.transactions.assign(split=lambda d: self.assign_split(d))
+        """Features first (each card's full history), then cut the timeline."""
+        df = build_features(self.transactions)
+        log.info("Built %d features for %s transactions", len(FEATURES), f"{len(df):,}")
+        df["split"] = self.assign_split(df)
         out = self.config.processed_dir
         out.mkdir(parents=True, exist_ok=True)
         paths = {}
